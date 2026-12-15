@@ -1,0 +1,11 @@
+{
+    "manufacturer": "waveshare",
+    "type": "esp32-p4-nano-3-4c",
+    "target": "esp32p4",
+    "builds": [
+        {
+            "name": "esp32-p4-nano-3-4c",
+            "sdkconfig_append": []
+        }
+    ]
+}

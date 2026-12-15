@@ -553,6 +553,9 @@ choice BOARD_TYPE
     config BOARD_TYPE_WAVESHARE_ESP32_P4_NANO
         bool "Waveshare ESP32-P4-Nano"
         depends on IDF_TARGET_ESP32P4
+    config BOARD_TYPE_WAVESHARE_ESP32_P4_NANO_3_4C
+        bool "Waveshare ESP32-P4-Nano + 3.4inch DSI Round LCD (C)"
+        depends on IDF_TARGET_ESP32P4
     config BOARD_TYPE_WAVESHARE_ESP32_S3_AUDIO_BOARD
         bool "Waveshare ESP32-S3 Audio Board"
         depends on IDF_TARGET_ESP32S3
@@ -713,7 +716,7 @@ config RESPEAKER_I2S_CLOCK_PROBE_ONLY
 
 choice XIAOZHI_NETWORK_TYPE
     prompt "Network Type"
-    depends on BOARD_TYPE_WAVESHARE_ESP32_P4_NANO
+    depends on BOARD_TYPE_WAVESHARE_ESP32_P4_NANO || BOARD_TYPE_WAVESHARE_ESP32_P4_NANO_3_4C
     default XIAOZHI_NETWORK_WIFI
     help
         Select the network connection used by this board.
@@ -745,7 +748,7 @@ menu "Ethernet Configuration"
     config XIAOZHI_ETH_MDC_GPIO
         int "Ethernet SMI MDC GPIO"
         range 0 54
-        default 31 if BOARD_TYPE_WAVESHARE_ESP32_P4_NANO
+        default 31 if BOARD_TYPE_WAVESHARE_ESP32_P4_NANO || BOARD_TYPE_WAVESHARE_ESP32_P4_NANO_3_4C
         default 31
         help
             GPIO used by the Ethernet SMI MDC signal.
@@ -753,7 +756,7 @@ menu "Ethernet Configuration"
     config XIAOZHI_ETH_MDIO_GPIO
         int "Ethernet SMI MDIO GPIO"
         range 0 54
-        default 52 if BOARD_TYPE_WAVESHARE_ESP32_P4_NANO
+        default 52 if BOARD_TYPE_WAVESHARE_ESP32_P4_NANO || BOARD_TYPE_WAVESHARE_ESP32_P4_NANO_3_4C
         default 52
         help
             GPIO used by the Ethernet SMI MDIO signal.
@@ -769,7 +772,7 @@ menu "Ethernet Configuration"
     config XIAOZHI_ETH_PHY_RST_GPIO
         int "Ethernet PHY Reset GPIO"
         range -1 54
-        default 51 if BOARD_TYPE_WAVESHARE_ESP32_P4_NANO
+        default 51 if BOARD_TYPE_WAVESHARE_ESP32_P4_NANO || BOARD_TYPE_WAVESHARE_ESP32_P4_NANO_3_4C
         default -1
         help
             GPIO used to reset the Ethernet PHY. Set to -1 if not connected.
