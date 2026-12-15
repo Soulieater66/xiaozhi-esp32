@@ -222,7 +222,7 @@ private:
         esp_err_t terr = esp_lcd_touch_new_i2c_gt911(tp_io_handle, &tp_cfg, &tp);
         if (terr != ESP_OK) {
             ESP_LOGW(TAG, "GT928 not responding at 0x5D (err=%s), try 0x14", esp_err_to_name(terr));
-            esp_lcd_del_panel_io(tp_io_handle);
+            esp_lcd_panel_io_delete(tp_io_handle);
             tp_io_config.dev_addr = ESP_LCD_TOUCH_IO_I2C_GT911_ADDRESS_BACKUP;
             ESP_ERROR_CHECK(esp_lcd_new_panel_io_i2c(codec_i2c_bus_, &tp_io_config, &tp_io_handle));
             terr = esp_lcd_touch_new_i2c_gt911(tp_io_handle, &tp_cfg, &tp);
