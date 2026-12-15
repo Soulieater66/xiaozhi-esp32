@@ -2112,6 +2112,8 @@ if __name__ == "__main__":
     # Fork default: build zh-CN firmware (nihaoxiaozhi wake word, Chinese UI)
     # unless an explicit --language is given. Injected at CLI entry only, so
     # module-level behaviour and upstream tests stay untouched.
-    if not any(a.startswith("--language") for a in sys.argv[1:]):
+    _argv = sys.argv[1:]
+    _skip = any(a.startswith(("--language", "--select-changed", "--list")) for a in _argv)
+    if not _skip:
         sys.argv += ["--language", "zh-CN"]
     main()
