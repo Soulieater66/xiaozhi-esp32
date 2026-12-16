@@ -605,7 +605,7 @@ elseif(CONFIG_BOARD_TYPE_WAVESHARE_ESP32_P4_NANO_3_4C)
     set(BOARD_DIR "waveshare/esp32-p4-nano-3-4c")
     set(BUILTIN_TEXT_FONT font_noto_sans_basic_30_4)
     set(BUILTIN_ICON_FONT font_material_symbols_30_4)
-    set(DEFAULT_EMOJI_COLLECTION noto-color-emoji_64)
+    set(DEFAULT_EMOJI_COLLECTION xzcustom-500)
 elseif(CONFIG_BOARD_TYPE_WAVESHARE_ESP32_P4_WIFI6_TOUCH_LCD_4B)
     set(BOARD_DIR "waveshare/esp32-p4-wifi6-touch-lcd")
     set(BUILTIN_TEXT_FONT font_noto_sans_basic_30_4)
@@ -1448,6 +1448,7 @@ function(build_default_assets_bin)
         list(APPEND BUILD_ARGS "--emoji_collection" "${DEFAULT_EMOJI_COLLECTION}")
         file(GLOB DEFAULT_EMOJI_FILES CONFIGURE_DEPENDS
             "${NOTO_FONTS_PATH}/png/${DEFAULT_EMOJI_COLLECTION}/*"
+            "${PROJECT_DIR}/main/assets/emotes/${DEFAULT_EMOJI_COLLECTION}/*"
         )
         list(APPEND DEFAULT_ASSETS_DEPENDENCIES ${DEFAULT_EMOJI_FILES})
     endif()
