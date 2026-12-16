@@ -10,6 +10,8 @@
 #include "display/lcd_display.h"
 // #include "display/no_display.h"
 #include "button.h"
+#include "esp_video.h"
+#include "esp_video_init.h"
 
 
 #include "esp_lcd_panel_ops.h"
