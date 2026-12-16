@@ -76,6 +76,7 @@ private:
     Button boot_button_;
     LcdDisplay *display__;
     CustomBacklight *backlight_;
+    EspVideo* camera_ = nullptr;
 
     void InitializeCodecI2c() {
         // Initialize I2C peripheral
@@ -256,12 +257,32 @@ private:
         });
     }
 
+    void InitializeCamera() {
+        // OV5647 on MIPI CSI; SCCB shares the codec I2C bus, reset/pwdn uncontrolled (ported from esp32-p4-nano)
+        esp_video_init_csi_config_t base_csi_config = {
+            .sccb_config = {
+                .init_sccb = false,
+                .i2c_handle = codec_i2c_bus_,
+                .freq = 400000,
+            },
+            .reset_pin = GPIO_NUM_NC,
+            .pwdn_pin  = GPIO_NUM_NC,
+        };
+
+        esp_video_init_config_t cam_config = {
+            .csi      = &base_csi_config,
+        };
+
+        camera_ = new EspVideo(cam_config);
+    }
+
 public:
     WaveshareEsp32p4nano34C() :
         boot_button_(BOOT_BUTTON_GPIO) {
         InitializeCodecI2c();
         InitializeLCD();
         InitializeTouch();
+        InitializeCamera();
         InitializeButtons();
     }
 
@@ -274,6 +295,10 @@ public:
 
     virtual Display *GetDisplay() override {
         return display__;
+    }
+
+    virtual Camera* GetCamera() override {
+        return camera_;
     }
 
 
