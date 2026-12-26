@@ -11,3 +11,5 @@ Waveshare ESP32-P4-NANO + 3.4inch DSI round LCD (C), JD9365 + GT928.
 - 唤醒: 触摸屏幕 / 语音唤醒词 / BOOT按键, 1秒内恢复原亮度
 - 亮度保存值不受熄屏影响(SetBrightness非permanent), 重启后正常点亮
 - 语音交互中(监听/播报/配网/OTA等)保持亮屏
+
+<!-- CI: selective build trigger 2026-12-26 -->
