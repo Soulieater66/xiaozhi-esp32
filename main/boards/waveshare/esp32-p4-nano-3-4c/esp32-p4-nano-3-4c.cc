@@ -73,9 +73,10 @@ protected:
 class WaveshareEsp32p4nano34C : public WaveshareEsp32p4nano34CBase {
 private:
     // Standby: after this much idle time, dim the backlight to kStandbyBrightness
-    // (NEVER fully off) and show the idle clock face. Voice/touch/button wake it.
-    static constexpr uint32_t kStandbyTimeoutMs = 2 * 60 * 1000;  // 2 minutes
-    static constexpr uint8_t kStandbyBrightness = 10;             // 10% standby
+    // (NEVER fully off) and show the idle clock face. Touch restores the saved
+    // brightness but KEEPS the clock; only voice (non-idle) switches to emoji.
+    static constexpr uint32_t kStandbyTimeoutMs = 1 * 60 * 1000;  // 1 minute
+    static constexpr uint8_t kStandbyBrightness = 5;              // 5% standby
 
     i2c_master_bus_handle_t codec_i2c_bus_;
     Button boot_button_;
@@ -83,6 +84,7 @@ private:
     CustomBacklight *backlight_;
     esp_timer_handle_t screen_off_timer_ = nullptr;
     bool standby_dimmed_ = false;
+    int64_t last_activity_us_ = 0;  // last voice/touch activity (esp_timer us)
     // Idle clock face: full-screen overlay on the top layer, shown only when idle.
     lv_obj_t* clock_panel_ = nullptr;
     lv_obj_t* clock_time_label_ = nullptr;
@@ -102,6 +104,7 @@ private:
             .skip_unhandled_events = true,
         };
         ESP_ERROR_CHECK(esp_timer_create(&args, &screen_off_timer_));
+        last_activity_us_ = esp_timer_get_time();
         ESP_ERROR_CHECK(esp_timer_start_periodic(screen_off_timer_, 1000 * 1000));  // 1s tick
     }
 
@@ -129,17 +132,30 @@ private:
             }
             lvgl_port_unlock();
         }
-        bool touch_active = (inactive_ms < kStandbyTimeoutMs);
+        // Track the most recent activity (voice OR touch). Touch keeps the clock
+        // face but restores saved brightness and restarts the dim countdown;
+        // only voice (non-idle state) switches back to the emoji UI.
+        int64_t now_us = esp_timer_get_time();
+        if (voice_active) {
+            last_activity_us_ = now_us;
+        } else if (inactive_ms != UINT32_MAX) {
+            int64_t last_touch_us = now_us - (int64_t)inactive_ms * 1000;
+            if (last_touch_us > last_activity_us_) {
+                last_activity_us_ = last_touch_us;
+            }
+        }
+        bool idle_long = (state == kDeviceStateIdle) &&
+                         (now_us - last_activity_us_ > (int64_t)kStandbyTimeoutMs * 1000);
 
         // If something else (e.g. server MCP) raised brightness, resync our flag.
         if (standby_dimmed_ && backlight_->brightness() > kStandbyBrightness) {
             standby_dimmed_ = false;
         }
 
-        if (voice_active || touch_active) {
+        if (voice_active || !idle_long) {
             if (standby_dimmed_) {
-                ESP_LOGI(TAG, "Standby wake (state=%d, touch inactive=%lu ms)",
-                         (int)state, (unsigned long)inactive_ms);
+                ESP_LOGI(TAG, "Standby wake (state=%d, idle=%lld ms)",
+                         (int)state, (long long)((now_us - last_activity_us_) / 1000));
                 backlight_->RestoreBrightness();
                 standby_dimmed_ = false;
             }
