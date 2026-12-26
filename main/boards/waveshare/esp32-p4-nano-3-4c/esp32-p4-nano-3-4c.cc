@@ -36,46 +36,99 @@ using WaveshareEsp32p4nano34CBase = WifiBoard;
 class CustomBacklight : public Backlight {
 public:
     CustomBacklight(i2c_master_bus_handle_t i2c_handle)
-        : Backlight(), i2c_handle_(i2c_handle) {}
+        : Backlight(), i2c_handle_(i2c_handle) {
+        // Register the PMIC I2C device once and reuse the handle.
+        // (The old code added a new device on every brightness step and never
+        // removed it, leaking handles during fade transitions.)
+        i2c_device_config_t dev_cfg = {
+            .dev_addr_length = I2C_ADDR_BIT_LEN_7,
+            .device_address = 0x45,     // PMIC 7-bit address
+            .scl_speed_hz = 100000,
+        };
+        esp_err_t err = i2c_master_bus_add_device(i2c_handle_, &dev_cfg, &pmic_dev_);
+        if (err != ESP_OK) {
+            ESP_LOGE(TAG, "Failed to add backlight I2C device: %s", esp_err_to_name(err));
+            pmic_dev_ = nullptr;
+        }
+    }
 
 protected:
     i2c_master_bus_handle_t i2c_handle_;
+    i2c_master_dev_handle_t pmic_dev_ = nullptr;
 
     virtual void SetBrightnessImpl(uint8_t brightness) override {
-        uint8_t i2c_address = 0x45;     // 7-bit address
-        uint8_t reg = 0x96;
-        uint8_t data[2] = {reg, brightness};
-
-        i2c_master_dev_handle_t dev_handle;
-        i2c_device_config_t dev_cfg = {
-            .dev_addr_length = I2C_ADDR_BIT_LEN_7,
-            .device_address = i2c_address,
-            .scl_speed_hz = 100000,
-        };
-
-        esp_err_t err = i2c_master_bus_add_device(i2c_handle_, &dev_cfg, &dev_handle);
-        if (err != ESP_OK) {
-            ESP_LOGE(TAG, "Failed to add I2C device: %s", esp_err_to_name(err));
+        if (pmic_dev_ == nullptr) {
             return;
         }
-
-        err = i2c_master_transmit(dev_handle, data, sizeof(data), -1);
+        uint8_t data[2] = {0x96, brightness};
+        esp_err_t err = i2c_master_transmit(pmic_dev_, data, sizeof(data), -1);
         if (err != ESP_OK) {
             ESP_LOGE(TAG, "Failed to transmit brightness: %s", esp_err_to_name(err));
-        } else {
-            ESP_LOGI(TAG, "Backlight brightness set to %u", brightness);
         }
-
-        // i2c_master_bus_rm_device(dev_handle);
     }
 };
 
 class WaveshareEsp32p4nano34C : public WaveshareEsp32p4nano34CBase {
 private:
+    // Auto screen-off: turn the backlight off after this much idle time.
+    // The device keeps running (voice wake / touch / button still work).
+    static constexpr uint32_t kScreenOffTimeoutMs = 3 * 60 * 1000;  // 3 minutes
+
     i2c_master_bus_handle_t codec_i2c_bus_;
     Button boot_button_;
     LcdDisplay *display__;
     CustomBacklight *backlight_;
+    esp_timer_handle_t screen_off_timer_ = nullptr;
+    bool screen_off_ = false;
+
+    void InitializeScreenOffTimer() {
+        const esp_timer_create_args_t args = {
+            .callback = [](void* arg) {
+                static_cast<WaveshareEsp32p4nano34C*>(arg)->CheckScreenOff();
+            },
+            .arg = this,
+            .dispatch_method = ESP_TIMER_TASK,
+            .name = "screen_off",
+            .skip_unhandled_events = true,
+        };
+        ESP_ERROR_CHECK(esp_timer_create(&args, &screen_off_timer_));
+        ESP_ERROR_CHECK(esp_timer_start_periodic(screen_off_timer_, 1000 * 1000));  // 1s tick
+    }
+
+    void CheckScreenOff() {
+        auto& app = Application::GetInstance();
+        auto state = app.GetDeviceState();
+        // Any non-idle state (booting, Wi-Fi config, listening, speaking,
+        // notifying, OTA...) counts as activity and keeps the screen on.
+        bool voice_active = (state != kDeviceStateIdle && state != kDeviceStateUnknown);
+
+        // LVGL tracks the time since the last touch/input event.
+        uint32_t inactive_ms = UINT32_MAX;
+        if (lvgl_port_lock(10)) {
+            inactive_ms = lv_display_get_inactive_time(lv_display_get_default());
+            lvgl_port_unlock();
+        }
+        bool touch_active = (inactive_ms < kScreenOffTimeoutMs);
+
+        // If something else (e.g. server MCP) changed brightness while we were
+        // off, resync our flag so the timeout can apply again later.
+        if (screen_off_ && backlight_->brightness() > 0) {
+            screen_off_ = false;
+        }
+
+        if (voice_active || touch_active) {
+            if (screen_off_) {
+                ESP_LOGI(TAG, "Screen wake (state=%d, touch inactive=%lu ms)",
+                         (int)state, (unsigned long)inactive_ms);
+                backlight_->RestoreBrightness();
+                screen_off_ = false;
+            }
+        } else if (!screen_off_) {
+            ESP_LOGI(TAG, "Screen off after %lu s idle", (unsigned long)(kScreenOffTimeoutMs / 1000));
+            backlight_->SetBrightness(0);  // temporary: saved brightness untouched
+            screen_off_ = true;
+        }
+    }
 
     void InitializeCodecI2c() {
         // Initialize I2C peripheral
@@ -263,6 +316,7 @@ public:
         InitializeLCD();
         InitializeTouch();
         InitializeButtons();
+        InitializeScreenOffTimer();
     }
 
     virtual AudioCodec *GetAudioCodec() override {
