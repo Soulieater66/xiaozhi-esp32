@@ -163,7 +163,8 @@ private:
         lv_obj_set_style_bg_opa(clock_panel_, LV_OPA_COVER, 0);
         lv_obj_set_style_border_width(clock_panel_, 0, 0);
         lv_obj_set_style_radius(clock_panel_, 0, 0);
-        lv_obj_clear_flag(clock_panel_, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_clear_flag(clock_panel_, LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_clear_flag(clock_panel_, LV_OBJ_FLAG_CLICKABLE);
 
         // Chinese font for date/weekday (fall back to built-in if not ready).
         const lv_font_t* cn_font = &lv_font_montserrat_14;
