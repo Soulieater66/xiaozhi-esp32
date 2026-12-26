@@ -5,7 +5,9 @@
     "builds": [
         {
             "name": "esp32-p4-nano-3-4c",
-            "sdkconfig_append": []
+            "sdkconfig_append": [
+                "CONFIG_LV_FONT_MONTSERRAT_48=y"
+            ]
         }
     ]
 }

@@ -8,8 +8,10 @@
 #include "codecs/es8311_audio_codec.h"
 #include "application.h"
 #include "display/lcd_display.h"
+#include "display/lvgl_display/lvgl_theme.h"
 // #include "display/no_display.h"
 #include "button.h"
+#include <time.h>
 
 
 #include "esp_lcd_panel_ops.h"
@@ -70,21 +72,29 @@ protected:
 
 class WaveshareEsp32p4nano34C : public WaveshareEsp32p4nano34CBase {
 private:
-    // Auto screen-off: turn the backlight off after this much idle time.
-    // The device keeps running (voice wake / touch / button still work).
-    static constexpr uint32_t kScreenOffTimeoutMs = 3 * 60 * 1000;  // 3 minutes
+    // Standby: after this much idle time, dim the backlight to kStandbyBrightness
+    // (NEVER fully off) and show the idle clock face. Voice/touch/button wake it.
+    static constexpr uint32_t kStandbyTimeoutMs = 2 * 60 * 1000;  // 2 minutes
+    static constexpr uint8_t kStandbyBrightness = 10;             // 10% standby
 
     i2c_master_bus_handle_t codec_i2c_bus_;
     Button boot_button_;
     LcdDisplay *display__;
     CustomBacklight *backlight_;
     esp_timer_handle_t screen_off_timer_ = nullptr;
-    bool screen_off_ = false;
+    bool standby_dimmed_ = false;
+    // Idle clock face: full-screen overlay on the top layer, shown only when idle.
+    lv_obj_t* clock_panel_ = nullptr;
+    lv_obj_t* clock_time_label_ = nullptr;
+    lv_obj_t* clock_date_label_ = nullptr;
+    lv_obj_t* clock_week_label_ = nullptr;
+    int last_clock_min_ = -1;
+    int last_clock_day_ = -1;
 
     void InitializeScreenOffTimer() {
         const esp_timer_create_args_t args = {
             .callback = [](void* arg) {
-                static_cast<WaveshareEsp32p4nano34C*>(arg)->CheckScreenOff();
+                static_cast<WaveshareEsp32p4nano34C*>(arg)->CheckStandby();
             },
             .arg = this,
             .dispatch_method = ESP_TIMER_TASK,
@@ -95,38 +105,127 @@ private:
         ESP_ERROR_CHECK(esp_timer_start_periodic(screen_off_timer_, 1000 * 1000));  // 1s tick
     }
 
-    void CheckScreenOff() {
+    void CheckStandby() {
         auto& app = Application::GetInstance();
         auto state = app.GetDeviceState();
         // Any non-idle state (booting, Wi-Fi config, listening, speaking,
-        // notifying, OTA...) counts as activity and keeps the screen on.
+        // notifying, OTA...) counts as activity: full brightness + emoji UI.
         bool voice_active = (state != kDeviceStateIdle && state != kDeviceStateUnknown);
 
         // LVGL tracks the time since the last touch/input event.
         uint32_t inactive_ms = UINT32_MAX;
         if (lvgl_port_lock(10)) {
             inactive_ms = lv_display_get_inactive_time(lv_display_get_default());
+            // Idle clock face: show when idle, hide otherwise (emoji shows through).
+            if (clock_panel_ != nullptr) {
+                if (state == kDeviceStateIdle) {
+                    UpdateClockFace();
+                    if (lv_obj_has_flag(clock_panel_, LV_OBJ_FLAG_HIDDEN)) {
+                        lv_obj_remove_flag(clock_panel_, LV_OBJ_FLAG_HIDDEN);
+                    }
+                } else if (!lv_obj_has_flag(clock_panel_, LV_OBJ_FLAG_HIDDEN)) {
+                    lv_obj_add_flag(clock_panel_, LV_OBJ_FLAG_HIDDEN);
+                }
+            }
             lvgl_port_unlock();
         }
-        bool touch_active = (inactive_ms < kScreenOffTimeoutMs);
+        bool touch_active = (inactive_ms < kStandbyTimeoutMs);
 
-        // If something else (e.g. server MCP) changed brightness while we were
-        // off, resync our flag so the timeout can apply again later.
-        if (screen_off_ && backlight_->brightness() > 0) {
-            screen_off_ = false;
+        // If something else (e.g. server MCP) raised brightness, resync our flag.
+        if (standby_dimmed_ && backlight_->brightness() > kStandbyBrightness) {
+            standby_dimmed_ = false;
         }
 
         if (voice_active || touch_active) {
-            if (screen_off_) {
-                ESP_LOGI(TAG, "Screen wake (state=%d, touch inactive=%lu ms)",
+            if (standby_dimmed_) {
+                ESP_LOGI(TAG, "Standby wake (state=%d, touch inactive=%lu ms)",
                          (int)state, (unsigned long)inactive_ms);
                 backlight_->RestoreBrightness();
-                screen_off_ = false;
+                standby_dimmed_ = false;
             }
-        } else if (!screen_off_) {
-            ESP_LOGI(TAG, "Screen off after %lu s idle", (unsigned long)(kScreenOffTimeoutMs / 1000));
-            backlight_->SetBrightness(0);  // temporary: saved brightness untouched
-            screen_off_ = true;
+        } else if (!standby_dimmed_) {
+            ESP_LOGI(TAG, "Standby dim to %u%% after %lu s idle",
+                     (unsigned)kStandbyBrightness, (unsigned long)(kStandbyTimeoutMs / 1000));
+            backlight_->SetBrightness(kStandbyBrightness);  // dim, NEVER fully off
+            standby_dimmed_ = true;
+        }
+    }
+
+    void InitializeClockUI() {
+        if (!lvgl_port_lock(0)) {
+            return;
+        }
+        clock_panel_ = lv_obj_create(lv_layer_top());
+        lv_obj_remove_style_all(clock_panel_);
+        lv_obj_set_size(clock_panel_, DISPLAY_WIDTH, DISPLAY_HEIGHT);
+        lv_obj_center(clock_panel_);
+        lv_obj_set_style_bg_color(clock_panel_, lv_color_black(), 0);
+        lv_obj_set_style_bg_opa(clock_panel_, LV_OPA_COVER, 0);
+        lv_obj_set_style_border_width(clock_panel_, 0, 0);
+        lv_obj_set_style_radius(clock_panel_, 0, 0);
+        lv_obj_clear_flag(clock_panel_, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+
+        // Chinese font for date/weekday (fall back to built-in if not ready).
+        const lv_font_t* cn_font = &lv_font_montserrat_14;
+        auto theme = LvglThemeManager::GetInstance().GetTheme("dark");
+        if (theme && theme->text_font()) {
+            cn_font = theme->text_font()->font();
+        }
+
+        clock_time_label_ = lv_label_create(clock_panel_);
+        lv_obj_set_style_text_font(clock_time_label_, &lv_font_montserrat_48, 0);
+        lv_obj_set_style_text_color(clock_time_label_, lv_color_white(), 0);
+        lv_label_set_text(clock_time_label_, "00:00");
+        lv_obj_set_style_transform_zoom(clock_time_label_, 560, 0);  // ~2.2x => ~105px digits
+        lv_obj_align(clock_time_label_, LV_ALIGN_CENTER, 0, -70);
+
+        clock_date_label_ = lv_label_create(clock_panel_);
+        lv_obj_set_style_text_font(clock_date_label_, cn_font, 0);
+        lv_obj_set_style_text_color(clock_date_label_, lv_color_hex(0xCCCCCC), 0);
+        lv_label_set_text(clock_date_label_, " ");
+        lv_obj_align(clock_date_label_, LV_ALIGN_CENTER, 0, 70);
+
+        clock_week_label_ = lv_label_create(clock_panel_);
+        lv_obj_set_style_text_font(clock_week_label_, cn_font, 0);
+        lv_obj_set_style_text_color(clock_week_label_, lv_color_hex(0xCCCCCC), 0);
+        lv_label_set_text(clock_week_label_, " ");
+        lv_obj_align(clock_week_label_, LV_ALIGN_CENTER, 0, 120);
+
+        lv_obj_add_flag(clock_panel_, LV_OBJ_FLAG_HIDDEN);
+        lvgl_port_unlock();
+    }
+
+    // Called within LVGL lock from CheckStandby().
+    void UpdateClockFace() {
+        time_t now = time(NULL);
+        struct tm* t = localtime(&now);
+        if (t == nullptr || t->tm_year < 2025 - 1900) {
+            return;  // system time not synced yet
+        }
+        int cur_min = t->tm_hour * 60 + t->tm_min;
+        if (cur_min != last_clock_min_) {
+            last_clock_min_ = cur_min;
+            char buf[16];
+            strftime(buf, sizeof(buf), "%H:%M", t);  // 24-hour
+            lv_label_set_text(clock_time_label_, buf);
+            lv_obj_update_layout(clock_time_label_);
+            lv_obj_set_style_transform_pivot_x(clock_time_label_, lv_obj_get_width(clock_time_label_) / 2, 0);
+            lv_obj_set_style_transform_pivot_y(clock_time_label_, lv_obj_get_height(clock_time_label_) / 2, 0);
+        }
+        if (t->tm_mday != last_clock_day_) {
+            last_clock_day_ = t->tm_mday;
+            // Re-fetch the current Chinese font (it may load from assets after boot).
+            auto theme = LvglThemeManager::GetInstance().GetTheme("dark");
+            if (theme && theme->text_font()) {
+                const lv_font_t* cn = theme->text_font()->font();
+                lv_obj_set_style_text_font(clock_date_label_, cn, 0);
+                lv_obj_set_style_text_font(clock_week_label_, cn, 0);
+            }
+            char dbuf[48];
+            snprintf(dbuf, sizeof(dbuf), "%d月%d日", t->tm_mon + 1, t->tm_mday);
+            lv_label_set_text(clock_date_label_, dbuf);
+            static const char* week[] = {"星期日", "星期一", "星期二", "星期三", "星期四", "星期五", "星期六"};
+            lv_label_set_text(clock_week_label_, week[t->tm_wday]);
         }
     }
 
@@ -316,6 +415,7 @@ public:
         InitializeLCD();
         InitializeTouch();
         InitializeButtons();
+        InitializeClockUI();
         InitializeScreenOffTimer();
     }
 
