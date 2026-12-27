@@ -105,7 +105,7 @@ private:
         };
         ESP_ERROR_CHECK(esp_timer_create(&args, &screen_off_timer_));
         last_activity_us_ = esp_timer_get_time();
-        ESP_ERROR_CHECK(esp_timer_start_periodic(screen_off_timer_, 1000 * 1000));  // 1s tick
+        ESP_ERROR_CHECK(esp_timer_start_periodic(screen_off_timer_, 250 * 1000));  // 250ms tick (was 1s: too laggy for show/hide)
     }
 
     void CheckStandby() {
@@ -117,7 +117,7 @@ private:
 
         // LVGL tracks the time since the last touch/input event.
         uint32_t inactive_ms = UINT32_MAX;
-        if (lvgl_port_lock(10)) {
+        if (lvgl_port_lock(100)) {  // 100ms: gif anims can hold the lock past 10ms and stall show/hide
             inactive_ms = lv_display_get_inactive_time(lv_display_get_default());
             // Idle clock face: show when idle, hide otherwise (emoji shows through).
             if (clock_panel_ != nullptr) {

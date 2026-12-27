@@ -12,6 +12,6 @@ Waveshare ESP32-P4-NANO + 3.4inch DSI round LCD (C), JD9365 + GT928.
 - 亮度保存值不受熄屏影响(SetBrightness非permanent), 重启后正常点亮
 - 语音交互中(监听/播报/配网/OTA等)保持亮屏
 
-<!-- CI: selective build trigger 2026-12-27 a -->
+<!-- CI: selective build trigger 2026-12-27 b: 250ms tick + 100ms lvgl lock for snappy clock/emoji switch -->
 - 表情: 自定义 500x500 动图包 xzcustom-500 (21张, 黑底), surprised/kissy 映射 neutral
 - 主题: 默认深色 (黑底白字), 仍可在显示设置里切换
