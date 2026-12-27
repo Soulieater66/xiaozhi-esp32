@@ -876,6 +876,12 @@ def get_emoji_collection_path(default_emoji_collection, noto_fonts_path, project
             print("Warning: project_root not provided, cannot locate otto-gif collection")
             return None
     
+    # Fork-local custom emoji collections: main/assets/emotes/<name>
+    if project_root:
+        local_path = os.path.join(project_root, 'main', 'assets', 'emotes', default_emoji_collection)
+        if os.path.isdir(local_path):
+            return local_path
+
     # Try PNG emoji collections first.
     emoji_path = os.path.join(noto_fonts_path, 'png', default_emoji_collection)
     if os.path.exists(emoji_path):
