@@ -82,7 +82,7 @@ private:
     Button boot_button_;
     LcdDisplay *display__;
     CustomBacklight *backlight_;
-    esp_timer_handle_t screen_off_timer_ = nullptr;
+    lv_timer_t* standby_timer_ = nullptr;
     bool standby_dimmed_ = false;
     int64_t last_activity_us_ = 0;  // last voice/touch activity (esp_timer us)
     // Idle clock face: full-screen overlay on the top layer, shown only when idle.
@@ -94,18 +94,9 @@ private:
     int last_clock_day_ = -1;
 
     void InitializeScreenOffTimer() {
-        const esp_timer_create_args_t args = {
-            .callback = [](void* arg) {
-                static_cast<WaveshareEsp32p4nano34C*>(arg)->CheckStandby();
-            },
-            .arg = this,
-            .dispatch_method = ESP_TIMER_TASK,
-            .name = "screen_off",
-            .skip_unhandled_events = true,
-        };
-        ESP_ERROR_CHECK(esp_timer_create(&args, &screen_off_timer_));
+        // Obsolete: standby tick now runs as an lv_timer inside the LVGL task
+        // (see InitializeClockUI). Kept as a no-op to avoid touching the ctor.
         last_activity_us_ = esp_timer_get_time();
-        ESP_ERROR_CHECK(esp_timer_start_periodic(screen_off_timer_, 250 * 1000));  // 250ms tick (was 1s: too laggy for show/hide)
     }
 
     void CheckStandby() {
@@ -116,21 +107,21 @@ private:
         bool voice_active = (state != kDeviceStateIdle && state != kDeviceStateUnknown);
 
         // LVGL tracks the time since the last touch/input event.
-        uint32_t inactive_ms = UINT32_MAX;
-        if (lvgl_port_lock(100)) {  // 100ms: gif anims can hold the lock past 10ms and stall show/hide
-            inactive_ms = lv_display_get_inactive_time(lv_display_get_default());
-            // Idle clock face: show when idle, hide otherwise (emoji shows through).
-            if (clock_panel_ != nullptr) {
-                if (state == kDeviceStateIdle) {
-                    UpdateClockFace();
-                    if (lv_obj_has_flag(clock_panel_, LV_OBJ_FLAG_HIDDEN)) {
-                        lv_obj_remove_flag(clock_panel_, LV_OBJ_FLAG_HIDDEN);
-                    }
-                } else if (!lv_obj_has_flag(clock_panel_, LV_OBJ_FLAG_HIDDEN)) {
-                    lv_obj_add_flag(clock_panel_, LV_OBJ_FLAG_HIDDEN);
+        // NOTE: this runs as an lv_timer callback INSIDE the LVGL task, so no
+        // port lock is needed — earlier esp_timer+lock polling stalled behind
+        // the heavy 500px gif emote animation (lock contention = sluggish
+        // clock/emoji switching and touch failing to restore brightness).
+        uint32_t inactive_ms = lv_display_get_inactive_time(lv_display_get_default());
+        // Idle clock face: show when idle, hide otherwise (emoji shows through).
+        if (clock_panel_ != nullptr) {
+            if (state == kDeviceStateIdle) {
+                UpdateClockFace();
+                if (lv_obj_has_flag(clock_panel_, LV_OBJ_FLAG_HIDDEN)) {
+                    lv_obj_remove_flag(clock_panel_, LV_OBJ_FLAG_HIDDEN);
                 }
+            } else if (!lv_obj_has_flag(clock_panel_, LV_OBJ_FLAG_HIDDEN)) {
+                lv_obj_add_flag(clock_panel_, LV_OBJ_FLAG_HIDDEN);
             }
-            lvgl_port_unlock();
         }
         // Track the most recent activity (voice OR touch). Touch keeps the clock
         // face but restores saved brightness and restarts the dim countdown;
@@ -168,7 +159,7 @@ private:
     }
 
     void InitializeClockUI() {
-        if (!lvgl_port_lock(0)) {
+        if (!lvgl_port_lock(100)) {
             return;
         }
         clock_panel_ = lv_obj_create(lv_layer_top());
@@ -209,10 +200,15 @@ private:
         lv_obj_align(clock_week_label_, LV_ALIGN_CENTER, 0, 120);
 
         lv_obj_add_flag(clock_panel_, LV_OBJ_FLAG_HIDDEN);
+        // Standby tick: run CheckStandby as an LVGL-task timer (250ms). No port
+        // lock involved, so the gif emote animation can never stall it.
+        standby_timer_ = lv_timer_create([](lv_timer_t* t) {
+            static_cast<WaveshareEsp32p4nano34C*>(lv_timer_get_user_data(t))->CheckStandby();
+        }, 250, this);
         lvgl_port_unlock();
     }
 
-    // Called within LVGL lock from CheckStandby().
+    // Runs inside the LVGL task via standby_timer_ (no port lock needed).
     void UpdateClockFace() {
         time_t now = time(NULL);
         struct tm* t = localtime(&now);
